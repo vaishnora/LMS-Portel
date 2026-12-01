@@ -1,0 +1,29 @@
+{
+  "name": "vaishnora-lms",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "concurrently -n frontend,backend -c blue,green \"npm:dev:frontend\" \"npm:dev:backend\"",
+    "dev:frontend": "npm --workspace frontend run dev",
+    "dev:backend": "npm --workspace backend run dev",
+    "db:generate": "npm --workspace backend run db:generate",
+    "db:migrate:dev": "npm --workspace backend run db:migrate:dev",
+    "db:migrate:deploy": "npm --workspace backend run db:migrate:deploy",
+    "bootstrap:admin": "npm --workspace backend run bootstrap:admin",
+    "backup": "npm --workspace backend run backup"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "allowScripts": {
+    "@prisma/engines@7.10.1": true,
+    "prisma@7.10.1": true,
+    "argon2@0.45.2": true
+  },
+  "overrides": {
+    "effect": "3.22.5"
+  }
+}

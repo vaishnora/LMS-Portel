@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.vaishnora.daily-backup</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/npm</string>
+		<string>run</string>
+		<string>backup</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__VAISHNORA_PROJECT_DIR__</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/bin:/usr/local/opt/postgresql@18/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/Postgres.app/Contents/Versions/18/bin</string>
+	</dict>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>2</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardOutPath</key>
+	<string>__VAISHNORA_LOG_DIR__/backup.log</string>
+	<key>StandardErrorPath</key>
+	<string>__VAISHNORA_LOG_DIR__/backup-error.log</string>
+</dict>
+</plist>
