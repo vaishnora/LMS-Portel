@@ -50,3 +50,4 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.vaishnora.dai
 ```
 
 Check `~/Library/Logs/Vaishnora/backup.log` and `backup-error.log` after the first scheduled run. To disable it, run `launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.vaishnora.daily-backup.plist"` and remove that plist. The Mac must be powered on and the user logged in; the LaunchAgent runs under that user account.
+# LMS-Portel
