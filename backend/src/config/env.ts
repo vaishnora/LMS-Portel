@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const optionalText = z.preprocess((value) => typeof value === 'string' && value.trim() === '' ? undefined : value, z.string().trim().min(1).optional());
+const optionalSecret = z.preprocess((value) => typeof value === 'string' && value.trim() === '' ? undefined : value, z.string().trim().min(1).optional());
 const optionalPrice = z.preprocess((value) => typeof value === 'string' && value.trim() === '' ? undefined : value, z.coerce.number().finite().min(0).max(100_000).optional());
 
 const environmentSchema = z.object({
@@ -12,10 +13,11 @@ const environmentSchema = z.object({
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
   ADMIN_LOGIN_EMAIL: z.preprocess((value) => typeof value === 'string' && value.trim() === '' ? undefined : value, z.string().trim().email().max(254).optional()),
   ADMIN_LOGIN_PASSWORD: z.preprocess((value) => typeof value === 'string' && value === '' ? undefined : value, z.string().min(12).max(128).optional()),
-  RAZORPAY_KEY_ID: z.string().optional(),
-  RAZORPAY_KEY_SECRET: z.string().optional(),
-  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  RAZORPAY_KEY_ID: optionalSecret,
+  RAZORPAY_KEY_SECRET: optionalSecret,
+  RAZORPAY_WEBHOOK_SECRET: optionalSecret,
   GEMINI_API_KEY: z.string().optional(),
+  SEB_KEYS_ENCRYPTION_KEY: z.preprocess((value) => typeof value === 'string' && value.trim() === '' ? undefined : value, z.string().regex(/^[A-Za-z0-9+/]{43}=$/).optional()),
   GEMINI_TUTOR_MODEL: z.string().trim().min(3).max(100).default('gemini-3.8-flash'),
   GEMINI_INPUT_PRICE_USD_PER_MILLION: optionalPrice,
   GEMINI_OUTPUT_PRICE_USD_PER_MILLION: optionalPrice,
@@ -28,6 +30,17 @@ const environmentSchema = z.object({
 }).superRefine((config, context) => {
   if (Boolean(config.ADMIN_LOGIN_EMAIL) !== Boolean(config.ADMIN_LOGIN_PASSWORD)) {
     context.addIssue({ code: 'custom', path: ['ADMIN_LOGIN_EMAIL', 'ADMIN_LOGIN_PASSWORD'], message: 'Set both Admin login email and password, or leave both empty.' });
+  }
+  const razorpaySecrets = [config.RAZORPAY_KEY_ID, config.RAZORPAY_KEY_SECRET, config.RAZORPAY_WEBHOOK_SECRET];
+  const razorpayConfigured = razorpaySecrets.every(Boolean);
+  if (razorpaySecrets.some(Boolean) && !razorpayConfigured) {
+    context.addIssue({ code: 'custom', path: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'], message: 'Configure the Razorpay Key ID, Key Secret, and Webhook Secret together.' });
+  }
+  if (config.NODE_ENV === 'production' && !razorpayConfigured) {
+    context.addIssue({ code: 'custom', path: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'], message: 'Production requires Razorpay live API keys and a webhook secret.' });
+  }
+  if (config.NODE_ENV === 'production' && config.RAZORPAY_KEY_ID && !config.RAZORPAY_KEY_ID.startsWith('rzp_live_')) {
+    context.addIssue({ code: 'custom', path: ['RAZORPAY_KEY_ID'], message: 'Production must use a Razorpay live-mode Key ID (rzp_live_…). Test keys cannot accept real payments.' });
   }
   if (config.NODE_ENV === 'production' && config.COURSE_STORAGE_MODE !== 's3') {
     context.addIssue({ code: 'custom', path: ['COURSE_STORAGE_MODE'], message: 'Production requires shared S3-compatible course storage.' });

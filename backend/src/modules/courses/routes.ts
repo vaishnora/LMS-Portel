@@ -19,9 +19,11 @@ const listSchema = z.object({ q: z.string().trim().max(100).optional(), cursor: 
 const createSchema = z.object({
   title: z.string().trim().min(3).max(180),
   description: z.string().trim().max(5000).optional(),
+  monthlyFeeRupees: z.number().int().min(1).max(1000000),
   certificateEnabled: z.boolean().default(false),
 }).strict();
-const updateCourseSchema = z.object({ title: z.string().trim().min(3).max(180), description: z.string().trim().max(5000).nullable(), certificateEnabled: z.boolean() }).strict();
+const updateCourseSchema = z.object({ title: z.string().trim().min(3).max(180), description: z.string().trim().max(5000).nullable(), monthlyFeeRupees: z.number().int().min(1).max(1000000), certificateEnabled: z.boolean() }).strict();
+const certificateEnabledSchema = z.object({ enabled: z.boolean() }).strict();
 const moveSchema = z.object({ direction: z.enum(['UP', 'DOWN']) }).strict();
 const PAGE_SIZE = 25;
 const materialTypes: Record<string, { mime: string; kind: 'VIDEO' | 'AUDIO' | 'DOCUMENT' | 'IMAGE' }> = {
@@ -48,9 +50,9 @@ function hasExpectedSignature(extension: string, bytes: Buffer): boolean {
   return false;
 }
 
-function safeCourse(course: { id: string; title: string; slug: string; description: string | null; status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'; certificateEnabled: boolean; feeMinor: bigint | null; currency: string; createdAt: Date; estimatedStudyDays: number | null; _count: { modules: number; assignments: number } }) {
-  const { estimatedStudyDays: _estimatedStudyDays, feeMinor: _feeMinor, ...publicCourse } = course;
-  return publicCourse;
+function safeCourse(course: { id: string; title: string; slug: string; description: string | null; status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'; certificateEnabled: boolean; feeMinor: bigint | null; currency: string; createdAt: Date; estimatedStudyDays: number | null; _count: { modules: number; assignments: number }; certificateTemplate?: { id: string; originalName: string; mimeType: string; sizeBytes: bigint; updatedAt: Date } | null }) {
+  const { estimatedStudyDays: _estimatedStudyDays, feeMinor, certificateTemplate, ...publicCourse } = course;
+  return { ...publicCourse, monthlyFeeMinor: feeMinor?.toString() ?? null, certificateTemplate: certificateTemplate ? { ...certificateTemplate, sizeBytes: certificateTemplate.sizeBytes.toString() } : null };
 }
 
 courseAdminRouter.get('/', asyncHandler(async (request, response) => {
@@ -62,7 +64,7 @@ courseAdminRouter.get('/', asyncHandler(async (request, response) => {
   const { q, cursor, status } = parsed.data;
   const where = { ...(q ? { title: { contains: q, mode: 'insensitive' as const } } : {}), ...(status ? { status } : {}) };
   const [rows, total] = await Promise.all([
-    prisma.course.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), take: PAGE_SIZE + 1, include: { _count: { select: { modules: true, assignments: true } } } }),
+    prisma.course.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), take: PAGE_SIZE + 1, include: { _count: { select: { modules: true, assignments: true } }, certificateTemplate: { select: { id: true, originalName: true, mimeType: true, sizeBytes: true, updatedAt: true } } } }),
     prisma.course.count({ where }),
   ]);
   const hasMore = rows.length > PAGE_SIZE;
@@ -93,12 +95,28 @@ courseAdminRouter.patch('/:courseId', requireCsrf, asyncHandler(async (request, 
   const course = await prisma.$transaction(async (transaction) => {
     const existing = await transaction.course.findUnique({ where: { id: id.data }, select: { id: true } });
     if (!existing) return null;
-    const updated = await transaction.course.update({ where: { id: id.data }, data: { title: parsed.data.title, description: parsed.data.description?.trim() || null, certificateEnabled: parsed.data.certificateEnabled }, include: { _count: { select: { modules: true, assignments: true } } } });
+    const updated = await transaction.course.update({ where: { id: id.data }, data: { title: parsed.data.title, description: parsed.data.description?.trim() || null, feeMinor: BigInt(parsed.data.monthlyFeeRupees * 100), currency: 'INR', certificateEnabled: parsed.data.certificateEnabled }, include: { _count: { select: { modules: true, assignments: true } } } });
     await transaction.auditLog.create({ data: { actorUserId: actor.userId, action: 'course.updated', targetType: 'Course', targetId: id.data, requestId: response.locals.requestId as string | undefined, details: { title: updated.title } } });
     return updated;
   }, { isolationLevel: 'Serializable' });
   if (!course) { response.status(404).json({ error: { code: 'COURSE_NOT_FOUND', message: 'Course could not be found.' } }); return; }
   response.json({ data: { course: safeCourse(course) } });
+}));
+
+courseAdminRouter.patch('/:courseId/certificate', requireCsrf, asyncHandler(async (request, response) => {
+  const id = idSchema.safeParse(request.params.courseId);
+  const parsed = certificateEnabledSchema.safeParse(request.body);
+  if (!id.success || !parsed.success) { response.status(400).json({ error: { code: 'INVALID_CERTIFICATE_SETTING', message: 'Certificate setting is invalid.' } }); return; }
+  const actor = request.authContext!;
+  const course = await prisma.$transaction(async (transaction) => {
+    const existing = await transaction.course.findUnique({ where: { id: id.data }, select: { id: true, title: true } });
+    if (!existing) return null;
+    const updated = await transaction.course.update({ where: { id: id.data }, data: { certificateEnabled: parsed.data.enabled }, select: { id: true, certificateEnabled: true } });
+    await transaction.auditLog.create({ data: { actorUserId: actor.userId, action: parsed.data.enabled ? 'course.certificates_enabled' : 'course.certificates_disabled', targetType: 'Course', targetId: id.data, requestId: response.locals.requestId as string | undefined, details: { title: existing.title, enabled: parsed.data.enabled } } });
+    return updated;
+  }, { isolationLevel: 'Serializable' });
+  if (!course) { response.status(404).json({ error: { code: 'COURSE_NOT_FOUND', message: 'Course could not be found.' } }); return; }
+  response.json({ data: { course } });
 }));
 
 courseAdminRouter.delete('/:courseId', requireCsrf, asyncHandler(async (request, response) => {
@@ -294,9 +312,10 @@ courseAdminRouter.patch('/:courseId/status', requireCsrf, asyncHandler(async (re
   if (!id.success || !parsed.success) { response.status(400).json({ error: { code: 'INVALID_COURSE_STATUS', message: 'Course status is invalid.' } }); return; }
   const actor = request.authContext!;
   const result = await prisma.$transaction(async (transaction) => {
-    const existing = await transaction.course.findUnique({ where: { id: id.data }, select: { id: true, status: true } });
+    const existing = await transaction.course.findUnique({ where: { id: id.data }, select: { id: true, status: true, feeMinor: true } });
     if (!existing) return { error: 'not_found' as const };
     if (parsed.data.status === 'PUBLISHED') {
+      if (existing.feeMinor === null || existing.feeMinor < 100n) return { error: 'price_required' as const };
       const publishedLessons = await transaction.lesson.count({ where: { published: true, module: { courseId: id.data } } });
       if (publishedLessons === 0) return { error: 'no_lessons' as const };
     }
@@ -304,7 +323,11 @@ courseAdminRouter.patch('/:courseId/status', requireCsrf, asyncHandler(async (re
     await transaction.auditLog.create({ data: { actorUserId: actor.userId, action: `course.status_${parsed.data.status.toLowerCase()}`, targetType: 'Course', targetId: id.data, requestId: response.locals.requestId as string | undefined, details: { previousStatus: existing.status, status: parsed.data.status } } });
     return { course };
   }, { isolationLevel: 'Serializable' });
-  if ('error' in result) { response.status(result.error === 'not_found' ? 404 : 409).json({ error: { code: result.error === 'not_found' ? 'COURSE_NOT_FOUND' : 'COURSE_CONTENT_REQUIRED', message: result.error === 'not_found' ? 'Course could not be found.' : 'Add and publish at least one lesson before publishing this course.' } }); return; }
+  if (!('course' in result) || !result.course) {
+    if (result.error === 'not_found') { response.status(404).json({ error: { code: 'COURSE_NOT_FOUND', message: 'Course could not be found.' } }); return; }
+    if (result.error === 'price_required') { response.status(409).json({ error: { code: 'COURSE_PRICE_REQUIRED', message: 'Set a monthly price before publishing this course.' } }); return; }
+    response.status(409).json({ error: { code: 'COURSE_CONTENT_REQUIRED', message: 'Add and publish at least one lesson before publishing this course.' } }); return;
+  }
   response.json({ data: { course: safeCourse(result.course) } });
 }));
 
@@ -481,7 +504,7 @@ courseAdminRouter.post('/', requireCsrf, asyncHandler(async (request, response) 
   const actor = request.authContext!;
   const slugBase = parsed.data.title.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 140) || 'course';
   const slug = `${slugBase}-${randomBytes(4).toString('hex')}`;
-  const feeMinor = null;
+  const feeMinor = BigInt(parsed.data.monthlyFeeRupees * 100);
   const course = await prisma.$transaction(async (transaction) => {
     const created = await transaction.course.create({
       data: {

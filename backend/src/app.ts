@@ -13,6 +13,7 @@ import { courseAdminRouter, courseMaterialRouter } from './modules/courses/route
 import { studentLearningRouter } from './modules/learning/student-routes.ts';
 import { asyncHandler } from './utils/async-handler.ts';
 import { paymentAdminRouter, razorpayWebhookHandler } from './modules/payments/routes.ts';
+import { publicEnrollmentRouter } from './modules/payments/public-routes.ts';
 import { reportAdminRouter } from './modules/reports/routes.ts';
 import { assessmentAdminRouter } from './modules/assessments/admin-routes.ts';
 import { retakeAdminRouter } from './modules/retakes/admin-routes.ts';
@@ -29,7 +30,7 @@ app.use(helmet());
 app.use(cors({
   origin: env.FRONTEND_ORIGIN,
   credentials: true,
-  allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Original-File-Name', 'X-File-Mime'],
+  allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Original-File-Name', 'X-File-Mime', 'X-SafeExamBrowser-RequestHash'],
   exposedHeaders: ['X-Request-Id'],
 }));
 app.post('/api/v1/webhooks/razorpay', express.raw({ type: 'application/json', limit: '1mb' }), razorpayWebhookHandler);
@@ -49,6 +50,7 @@ app.get('/api/v1/health/ready', asyncHandler(async (_request, response) => {
 }));
 
 app.use('/api/v1/auth', authRouter);
+app.use('/api/v1/public/enrollments', publicEnrollmentRouter);
 app.use('/api/v1/admin/students', studentAdminRouter);
 app.use('/api/v1/admin/assignments', assignmentAdminRouter);
 app.use('/api/v1/admin/payments', paymentAdminRouter);

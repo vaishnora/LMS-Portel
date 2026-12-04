@@ -168,9 +168,9 @@ export async function setStudentStatus(studentId: string, status: StudentRecord[
   return result.student;
 }
 
-export async function resetStudentCredentials(studentId: string, temporaryPassword: string): Promise<void> {
+export async function resetStudentCredentials(studentId: string, password: string): Promise<void> {
   const csrfToken = readCsrfCookie();
-  await request<void>(`/admin/students/${encodeURIComponent(studentId)}/credentials`, { method: 'POST', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}, body: JSON.stringify({ temporaryPassword }) });
+  await request<void>(`/admin/students/${encodeURIComponent(studentId)}/credentials`, { method: 'POST', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}, body: JSON.stringify({ password }) });
 }
 
 export type CourseRecord = {
@@ -180,12 +180,16 @@ export type CourseRecord = {
   description: string | null;
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
   certificateEnabled: boolean;
+  monthlyFeeMinor: string | null;
   currency: string;
   createdAt: string;
   _count: { modules: number; assignments: number };
+  certificateTemplate?: { id: string; originalName: string; mimeType: string; sizeBytes: string; updatedAt: string } | null;
 };
 
 export type CoursePage = { courses: CourseRecord[]; total: number; nextCursor: string | null };
+export type PublicCourse = { id: string; title: string; description: string | null; monthlyFeeMinor: string | null; currency: string };
+export async function listPublicCourses(): Promise<PublicCourse[]> { return (await request<{ courses: PublicCourse[] }>('/public/enrollments/courses')).courses; }
 
 export async function listCourses(options: { q?: string; cursor?: string; status?: CourseRecord['status'] } = {}): Promise<CoursePage> {
   const query = new URLSearchParams();
@@ -196,7 +200,7 @@ export async function listCourses(options: { q?: string; cursor?: string; status
   return request<CoursePage>(`/admin/courses${suffix}`);
 }
 
-export async function createCourse(input: { title: string; description?: string; certificateEnabled?: boolean }): Promise<CourseRecord> {
+export async function createCourse(input: { title: string; description?: string; monthlyFeeRupees: number; certificateEnabled?: boolean }): Promise<CourseRecord> {
   const csrfToken = readCsrfCookie();
   const result = await request<{ course: CourseRecord }>('/admin/courses', {
     method: 'POST',
@@ -216,9 +220,14 @@ export async function getCourse(courseId: string): Promise<CourseDetail> {
   return result.course;
 }
 
-export async function updateCourse(courseId: string, input: { title: string; description: string | null; certificateEnabled: boolean }): Promise<void> {
+export async function updateCourse(courseId: string, input: { title: string; description: string | null; monthlyFeeRupees: number; certificateEnabled: boolean }): Promise<void> {
   const csrfToken = readCsrfCookie();
   await request(`/admin/courses/${encodeURIComponent(courseId)}`, { method: 'PATCH', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}, body: JSON.stringify(input) });
+}
+
+export async function setCourseCertificateEnabled(courseId: string, enabled: boolean): Promise<void> {
+  const csrfToken = readCsrfCookie();
+  await request(`/admin/courses/${encodeURIComponent(courseId)}/certificate`, { method: 'PATCH', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}, body: JSON.stringify({ enabled }) });
 }
 
 export async function deleteCourse(courseId: string): Promise<void> {
@@ -346,13 +355,21 @@ export async function getAdminActivity(cursor?: string): Promise<{ rows: AdminAc
   return request(`/admin/reports/activity${suffix}`);
 }
 
-export async function createPaymentOrder(input: { fullName: string; email: string; phone?: string; courseId: string; durationMonths: number; amountRupees: number }): Promise<PaymentOrder> {
+export async function createPaymentOrder(input: { fullName: string; email: string; phone: string; courseId: string; durationMonths: number }): Promise<PaymentOrder> {
   const csrfToken = readCsrfCookie();
   const result = await request<{ order: PaymentOrder }>('/admin/payments', { method: 'POST', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}, body: JSON.stringify(input) });
   return result.order;
 }
 
-export type AssessmentRecord = { id: string; courseId: string; title: string; instructions: string | null; passPercent: number; durationMinutes: number | null; attemptLimit: number; status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'; course: { id: string; title: string }; questions: Array<{ id: string; prompt: string; options: string[]; correctOptionIndex: number; position: number }>; _count: { attempts: number } };
+export type PublicEnrollmentResult = { orderId: string; paymentUrl: string; amountMinor: string; currency: string; durationMonths: number; courseTitle: string };
+export async function createPublicEnrollment(input: { fullName: string; email: string; phone: string; courseId: string; durationMonths: number }): Promise<PublicEnrollmentResult> {
+  return (await request<{ order: PublicEnrollmentResult }>('/public/enrollments', { method: 'POST', body: JSON.stringify(input) })).order;
+}
+export async function getPublicEnrollmentStatus(orderId: string): Promise<{ status: PaymentOrder['status']; paidAt: string | null }> {
+  return request(`/public/enrollments/${encodeURIComponent(orderId)}/status`);
+}
+
+export type AssessmentRecord = { id: string; courseId: string; title: string; instructions: string | null; passPercent: number; durationMinutes: number | null; attemptLimit: number; status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'; sebRequired: boolean; sebBrowserExamKeyCount: number; sebConfigOriginalName: string | null; course: { id: string; title: string }; questions: Array<{ id: string; prompt: string; options: string[]; correctOptionIndex: number; position: number }>; _count: { attempts: number } };
 export async function listAssessments(): Promise<AssessmentRecord[]> { return (await request<{ assessments: AssessmentRecord[] }>('/admin/assessments')).assessments; }
 export async function createAssessment(input: { courseId: string; title: string; instructions?: string; passPercent: number; attemptLimit: number; durationMinutes?: number | null }): Promise<AssessmentRecord> {
   const csrfToken = readCsrfCookie();
@@ -366,6 +383,20 @@ export async function setAssessmentStatus(assessmentId: string, status: Assessme
   const csrfToken = readCsrfCookie();
   await request(`/admin/assessments/${encodeURIComponent(assessmentId)}/status`, { method: 'PATCH', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}, body: JSON.stringify({ status }) });
 }
+export async function updateAssessmentSebSettings(assessmentId: string, input: { enabled: boolean; browserExamKeys: string[] }): Promise<void> {
+  const csrfToken = readCsrfCookie();
+  await request(`/admin/assessments/${encodeURIComponent(assessmentId)}/seb`, { method: 'PUT', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}, body: JSON.stringify(input) });
+}
+export async function uploadAssessmentSebConfig(assessmentId: string, file: File): Promise<void> {
+  const csrfToken = readCsrfCookie(); const headers = new Headers({ 'X-Original-File-Name': encodeURIComponent(file.name), 'X-File-Mime': file.type || 'application/octet-stream' }); if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
+  await request(`/admin/assessments/${encodeURIComponent(assessmentId)}/seb-config`, { method: 'POST', headers, body: file });
+}
+export async function deleteAssessmentSebConfig(assessmentId: string): Promise<void> { const csrfToken = readCsrfCookie(); await request(`/admin/assessments/${encodeURIComponent(assessmentId)}/seb-config`, { method: 'DELETE', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {} }); }
+export async function downloadStudentSebConfig(assessmentId: string, assignmentId: string): Promise<void> {
+  const response = await fetch(`/api/v1/student/assessments/${encodeURIComponent(assessmentId)}/seb-config?assignmentId=${encodeURIComponent(assignmentId)}`, { credentials: 'include' });
+  if (!response.ok) { let message = 'Safe Exam Browser configuration could not be downloaded.'; try { const data = await response.json(); message = data?.error?.message ?? message; } catch { /* keep fallback */ } throw new Error(message); }
+  const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `${assessmentId}.seb`; link.click(); URL.revokeObjectURL(url);
+}
 export type AssessmentResultRecord = { id: string; submittedAt: string; startedAt: string; scorePercent: number | null; passed: boolean | null; timedOut: boolean; student: { email: string; studentProfile: { fullName: string } | null }; assessment: { id: string; title: string; passPercent: number; course: { title: string } } };
 export async function listAssessmentResults(cursor?: string, assessmentId?: string): Promise<{ rows: AssessmentResultRecord[]; total: number; nextCursor: string | null }> {
   const params = new URLSearchParams(); if (cursor) params.set('cursor', cursor); if (assessmentId) params.set('assessmentId', assessmentId);
@@ -374,6 +405,17 @@ export async function listAssessmentResults(cursor?: string, assessmentId?: stri
 
 export type CertificateRecord = { id: string; certificate: { id: string; certificateNumber: string; status: 'ISSUED' | 'REVOKED'; issuedAt: string; revokedAt: string | null } | null; student: { email: string; studentProfile: { fullName: string } | null }; course: { id: string; title: string }; lessonCount: number; completedLessons: number; assessmentsRequired: number; assessmentsPassed: boolean; eligible: boolean };
 export async function listCertificates(cursor?: string): Promise<{ rows: CertificateRecord[]; total: number; nextCursor: string | null }> { const suffix = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''; return request(`/admin/certificates${suffix}`); }
+export async function uploadCertificateTemplate(courseId: string, file: File): Promise<NonNullable<CourseRecord['certificateTemplate']>> {
+  const csrfToken = readCsrfCookie();
+  const headers = new Headers({ 'X-Original-File-Name': encodeURIComponent(file.name), 'X-File-Mime': file.type });
+  if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
+  const result = await request<{ template: NonNullable<CourseRecord['certificateTemplate']> }>(`/admin/certificates/courses/${encodeURIComponent(courseId)}/template`, { method: 'POST', headers, body: file });
+  return result.template;
+}
+export async function deleteCertificateTemplate(courseId: string): Promise<void> {
+  const csrfToken = readCsrfCookie();
+  await request(`/admin/certificates/courses/${encodeURIComponent(courseId)}/template`, { method: 'DELETE', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {} });
+}
 export async function issueCertificate(assignmentId: string): Promise<{ id: string; certificateNumber: string; status: 'ISSUED'; issuedAt: string; student: { studentProfile: { fullName: string } | null }; course: { title: string } }> {
   const csrfToken = readCsrfCookie();
   return (await request<{ certificate: { id: string; certificateNumber: string; status: 'ISSUED'; issuedAt: string; student: { studentProfile: { fullName: string } | null }; course: { title: string } } }>(`/admin/certificates/assignments/${encodeURIComponent(assignmentId)}/issue`, { method: 'POST', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {} })).certificate;
@@ -383,7 +425,14 @@ export async function revokeCertificate(certificateId: string, reason: string): 
   await request(`/admin/certificates/${encodeURIComponent(certificateId)}/revoke`, { method: 'PATCH', headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}, body: JSON.stringify({ reason }) });
 }
 export type StudentCertificate = { id: string; certificateNumber: string; status: 'ISSUED' | 'REVOKED'; issuedAt: string; revokedAt: string | null; revocationReason: string | null; course: { title: string } };
-export async function listStudentCertificates(): Promise<{ fullName: string; certificates: StudentCertificate[] }> { return request('/student/certificates'); }
+export type StudentCourseCertificate = { assignmentId: string; course: { id: string; title: string }; durationMonths: number | null; durationDays: number; lessonCount: number; completedLessons: number; assessmentsRequired: number; assessmentsPassed: boolean; eligible: boolean; templateAvailable: boolean; certificate: StudentCertificate | null };
+export async function listStudentCertificates(): Promise<{ fullName: string; certificates: StudentCertificate[]; courseCertificates: StudentCourseCertificate[] }> { return request('/student/certificates'); }
+export function studentCourseCertificateTemplateUrl(courseId: string): string { return `/api/v1/student/certificate-courses/${encodeURIComponent(courseId)}/template-file`; }
+export async function getStudentCertificateTemplate(certificateId: string): Promise<Blob> {
+  const response = await fetch(`/api/v1/student/certificates/${encodeURIComponent(certificateId)}/template-file`, { credentials: 'same-origin' });
+  if (!response.ok) throw new ApiError('Certificate design could not be loaded.', response.status);
+  return response.blob();
+}
 
 export type NotificationRecord = { id: string; kind: string; title: string; body: string; href: string | null; createdAt: string; readAt: string | null };
 export async function listNotifications(): Promise<{ notifications: NotificationRecord[]; unreadCount: number; nextCursor: string | null }> { return request('/notifications'); }
@@ -392,7 +441,7 @@ export async function markAllNotificationsRead(): Promise<void> { const csrfToke
 export type AssessmentResult = { attemptId: string; scorePercent: number; passed: boolean; correct: number; total: number; timedOut: boolean };
 export type StudentAssessmentAttempt = { attemptId: string; startedAt: string; deadlineAt: string | null; resuming: boolean; questions: Array<{ id: string; prompt: string; options: string[]; position: number }>; answers: Array<{ questionId: string; selectedOptionIndex: number }> };
 export type RetakeRequestSummary = { id: string; failedAttemptId: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; requestedAt: string; reviewNote: string | null };
-export type StudentAssessment = { id: string; title: string; instructions: string | null; passPercent: number; durationMinutes: number | null; attemptLimit: number; assignmentId: string; courseTitle: string; attemptsUsed: number; approvedRetakes: number; latestAttempt: { id: string; scorePercent: number | null; passed: boolean | null; submittedAt: string | null } | null; attemptHistory: Array<{ id: string; scorePercent: number | null; passed: boolean | null; submittedAt: string | null }>; latestRetakeRequest: RetakeRequestSummary | null; questions: Array<{ id: string; prompt: string; options: string[]; position: number }> };
+export type StudentAssessment = { id: string; title: string; instructions: string | null; passPercent: number; durationMinutes: number | null; attemptLimit: number; sebRequired: boolean; sebConfigAvailable: boolean; assignmentId: string; courseTitle: string; attemptsUsed: number; approvedRetakes: number; latestAttempt: { id: string; scorePercent: number | null; passed: boolean | null; submittedAt: string | null } | null; attemptHistory: Array<{ id: string; scorePercent: number | null; passed: boolean | null; submittedAt: string | null }>; latestRetakeRequest: RetakeRequestSummary | null; questions: Array<{ id: string; prompt: string; options: string[]; position: number }> };
 export async function listStudentAssessments(): Promise<StudentAssessment[]> { return (await request<{ assessments: StudentAssessment[] }>('/student/assessments')).assessments; }
 export async function startStudentAssessment(assessmentId: string, assignmentId: string): Promise<StudentAssessmentAttempt> {
   const csrfToken = readCsrfCookie();

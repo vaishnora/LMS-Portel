@@ -116,6 +116,7 @@ model User {
   studentCertificates Certificate[] @relation("CertificateStudent")
   issuedCertificates Certificate[] @relation("CertificateIssuer")
   notifications Notification[]
+  uploadedCertificateTemplates CertificateTemplate[] @relation("CertificateTemplateUploader")
 
   @@index([role, status])
   @@map("users")
@@ -204,6 +205,7 @@ model Course {
   enrollmentOrders EnrollmentOrder[]
   assessments Assessment[]
   certificates Certificate[]
+  certificateTemplate CertificateTemplate?
 
   @@index([status, archivedAt])
   @@map("courses")
@@ -466,6 +468,14 @@ model Assessment {
   passPercent     Int              @default(60) @map("pass_percent")
   durationMinutes Int?             @map("duration_minutes")
   attemptLimit    Int              @default(1) @map("attempt_limit")
+  sebRequired     Boolean          @default(false) @map("seb_required")
+  sebBrowserExamKeysEncrypted String? @map("seb_browser_exam_keys_encrypted") @db.Text
+  sebBrowserExamKeysIv String? @map("seb_browser_exam_keys_iv") @db.VarChar(24)
+  sebBrowserExamKeysAuthTag String? @map("seb_browser_exam_keys_auth_tag") @db.VarChar(32)
+  sebBrowserExamKeyCount Int @default(0) @map("seb_browser_exam_key_count")
+  sebConfigStorageKey String? @unique @map("seb_config_storage_key") @db.VarChar(255)
+  sebConfigOriginalName String? @map("seb_config_original_name") @db.VarChar(255)
+  sebConfigSizeBytes BigInt? @map("seb_config_size_bytes")
   status          AssessmentStatus @default(DRAFT)
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -562,6 +572,23 @@ model Certificate {
   @@index([studentUserId, status, issuedAt])
   @@index([courseId, issuedAt])
   @@map("certificates")
+}
+
+model CertificateTemplate {
+  id                String   @id @default(uuid()) @db.Uuid
+  courseId          String   @unique @map("course_id") @db.Uuid
+  storageKey        String   @unique @map("storage_key") @db.VarChar(255)
+  originalName      String   @map("original_name") @db.VarChar(255)
+  mimeType          String   @map("mime_type") @db.VarChar(100)
+  sizeBytes         BigInt   @map("size_bytes")
+  uploadedByAdminId String   @map("uploaded_by_admin_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  course         Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  uploadedByAdmin User @relation("CertificateTemplateUploader", fields: [uploadedByAdminId], references: [id], onDelete: Restrict)
+
+  @@map("certificate_templates")
 }
 
 model Notification {

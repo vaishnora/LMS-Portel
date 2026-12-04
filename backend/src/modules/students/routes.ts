@@ -21,7 +21,7 @@ const updateSchema = z.object({
   phone: z.string().trim().max(32).nullable(),
 }).strict();
 const statusSchema = z.object({ status: z.enum(['ACTIVE', 'DISABLED']) }).strict();
-const credentialSchema = z.object({ temporaryPassword: z.string().min(12).max(128) }).strict();
+const credentialSchema = z.object({ password: z.string().min(12).max(128) }).strict();
 const PAGE_SIZE = 25;
 
 studentAdminRouter.get('/', asyncHandler(async (request, response) => {
@@ -138,7 +138,7 @@ studentAdminRouter.post('/:studentId/credentials', requireCsrf, asyncHandler(asy
   const parsed = credentialSchema.safeParse(request.body);
   if (!id.success || !parsed.success) { response.status(400).json({ error: { code: 'INVALID_CREDENTIAL', message: 'Enter a password of at least 12 characters.' } }); return; }
   const actor = request.authContext!;
-  const passwordHash = await argon2.hash(parsed.data.temporaryPassword, { type: argon2id });
+  const passwordHash = await argon2.hash(parsed.data.password, { type: argon2id });
   const changed = await prisma.$transaction(async (transaction) => {
     const existing = await transaction.user.findFirst({ where: { id: id.data, role: 'STUDENT' }, select: { id: true } });
     if (!existing) return false;

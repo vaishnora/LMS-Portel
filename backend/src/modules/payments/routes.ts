@@ -8,6 +8,7 @@ import { authenticateSession, requireAccountAccess, requireCsrf, requirePassword
 import { asyncHandler } from '../../utils/async-handler.ts';
 import { createOpaqueToken } from '../../utils/crypto.ts';
 import { createNotification } from '../notifications/service.ts';
+import { createRazorpayPaymentLink, paymentReturnUrl } from './gateway.ts';
 
 export const paymentAdminRouter = Router();
 paymentAdminRouter.use(authenticateSession, requireAccountAccess, requireRole('ADMIN'), requirePasswordChangeComplete);
@@ -15,10 +16,9 @@ paymentAdminRouter.use(authenticateSession, requireAccountAccess, requireRole('A
 const createSchema = z.object({
   fullName: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  phone: z.string().trim().max(32).optional(),
+  phone: z.string().trim().min(7).max(32),
   courseId: z.string().uuid(),
   durationMonths: z.number().int().min(1).max(36),
-  amountRupees: z.number().finite().int().min(1).max(1000000),
 }).strict();
 function addCalendarMonths(start: Date, months: number): Date {
   const end = new Date(start);
@@ -52,39 +52,28 @@ paymentAdminRouter.get('/summary', asyncHandler(async (_request, response) => {
 
 paymentAdminRouter.post('/', requireCsrf, asyncHandler(async (request, response) => {
   const parsed = createSchema.safeParse(request.body);
-  if (!parsed.success) { response.status(400).json({ error: { code: 'INVALID_PAYMENT_ORDER', message: 'Enter the student details, published course, access months, and a whole-rupee amount.' } }); return; }
+  if (!parsed.success) { response.status(400).json({ error: { code: 'INVALID_PAYMENT_ORDER', message: 'Enter the student details, published course and access months.' } }); return; }
   if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET || !env.RAZORPAY_WEBHOOK_SECRET) {
     response.status(503).json({ error: { code: 'RAZORPAY_NOT_CONFIGURED', message: 'Razorpay keys and webhook secret must be configured before creating live payment links.' } }); return;
   }
-  const course = await prisma.course.findUnique({ where: { id: parsed.data.courseId }, select: { id: true, title: true, status: true } });
-  if (!course || course.status !== 'PUBLISHED') { response.status(409).json({ error: { code: 'COURSE_NOT_PUBLISHED', message: 'Publish the selected course before creating a payment link.' } }); return; }
+  const course = await prisma.course.findUnique({ where: { id: parsed.data.courseId }, select: { id: true, title: true, status: true, feeMinor: true } });
+  if (!course || course.status !== 'PUBLISHED' || course.feeMinor === null || course.feeMinor < 100n) { response.status(409).json({ error: { code: 'COURSE_NOT_AVAILABLE', message: 'Publish the selected course and set its monthly price before creating a payment link.' } }); return; }
   const existingAccount = await prisma.user.findUnique({ where: { email: parsed.data.email }, select: { id: true } });
   if (existingAccount) { response.status(409).json({ error: { code: 'EMAIL_IN_USE', message: 'This email already has an account. Use the existing student record and Course access page.' } }); return; }
 
   const orderId = randomUUID();
   const referenceId = `vn-${orderId.replaceAll('-', '')}`;
   const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
-  const amountMinor = BigInt(parsed.data.amountRupees * 100);
+  const amountMinor = course.feeMinor * BigInt(parsed.data.durationMonths);
   const created = await prisma.enrollmentOrder.create({ data: {
-    id: orderId, referenceId, fullName: parsed.data.fullName, email: parsed.data.email, phone: parsed.data.phone || null,
+    id: orderId, referenceId, fullName: parsed.data.fullName, email: parsed.data.email, phone: parsed.data.phone,
     courseId: course.id, durationMonths: parsed.data.durationMonths, amountMinor, expiresAt,
     createdByAdminId: request.authContext!.userId,
   } });
 
   try {
-    const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString('base64');
-    const gatewayResponse = await fetch('https://api.razorpay.com/v1/payment_links', {
-      method: 'POST', headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount: Number(amountMinor), currency: 'INR', accept_partial: false, reference_id: referenceId,
-        description: `${course.title} · ${parsed.data.durationMonths} month${parsed.data.durationMonths === 1 ? '' : 's'} access`,
-        customer: { name: parsed.data.fullName, email: parsed.data.email, contact: parsed.data.phone || undefined },
-        expire_by: Math.floor(expiresAt.getTime() / 1000), notify: { sms: false, email: false }, reminder_enable: false,
-        notes: { enrollment_order_id: orderId } }),
-      signal: AbortSignal.timeout(12_000),
-    });
-    const gateway = await gatewayResponse.json() as { id?: string; short_url?: string; error?: { description?: string } };
-    if (!gatewayResponse.ok || !gateway.id || !gateway.short_url) throw new Error(gateway.error?.description || 'Razorpay did not return a payment link.');
-    const order = await prisma.enrollmentOrder.update({ where: { id: created.id }, data: { paymentLinkId: gateway.id, paymentUrl: gateway.short_url }, include: { course: { select: { id: true, title: true } } } });
+    const gateway = await createRazorpayPaymentLink({ amountMinor, callbackUrl: paymentReturnUrl(orderId), customer: { name: parsed.data.fullName, email: parsed.data.email, contact: parsed.data.phone }, description: `${course.title} · ${parsed.data.durationMonths} month${parsed.data.durationMonths === 1 ? '' : 's'} access`, expiresAt, orderId, referenceId });
+    const order = await prisma.enrollmentOrder.update({ where: { id: created.id }, data: { paymentLinkId: gateway.id, paymentUrl: gateway.shortUrl }, include: { course: { select: { id: true, title: true } } } });
     await prisma.auditLog.create({ data: { actorUserId: request.authContext!.userId, action: 'payment_link.created', targetType: 'EnrollmentOrder', targetId: order.id, requestId: response.locals.requestId as string | undefined, details: { referenceId, amountMinor: amountMinor.toString(), courseId: course.id, durationMonths: parsed.data.durationMonths } } });
     response.status(201).json({ data: { order: publicOrder(order) } });
   } catch (error) {
